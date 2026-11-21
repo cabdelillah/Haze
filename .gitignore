@@ -1,0 +1,9 @@
+# SwiftPM build output
+.build/
+.swiftpm/
+
+# Built app bundle (recreate with ./build-app.sh)
+Haze.app/
+
+# macOS
+.DS_Store
