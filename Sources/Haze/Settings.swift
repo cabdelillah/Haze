@@ -27,7 +27,14 @@ final class Settings {
             "tintOpacity": 0.15,
             "engine": BlurEngine.backdrop.rawValue,
             "appWideFocus": true,
+            "peekKey": PeekKey.controlOption.rawValue,
         ])
+    }
+
+    /// Modifier keys that lift the blur while held.
+    var peekKey: PeekKey {
+        get { PeekKey(rawValue: d.string(forKey: "peekKey") ?? "") ?? .controlOption }
+        set { d.set(newValue.rawValue, forKey: "peekKey"); onChange?() }
     }
 
     /// Keep every window of the front app sharp, not just its top window.

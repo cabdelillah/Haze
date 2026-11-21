@@ -165,6 +165,8 @@ final class OverlayManager {
     private let settings: Settings
     private var orderedBelow: Int?     // window number we're currently stacked under
     private var visible = false
+    /// Peek lifts the blur without changing where it's stacked.
+    private var peeking = false
 
     init(settings: Settings) {
         self.settings = settings
@@ -208,13 +210,26 @@ final class OverlayManager {
         setVisible(true)
     }
 
+    /// Fade the blur out while the peek keys are held, and back in when they're released.
+    func setPeeking(_ peek: Bool) {
+        guard peek != peeking else { return }
+        peeking = peek
+        guard visible else { return }
+        NSAnimationContext.runAnimationGroup { ctx in
+            ctx.duration = peek ? 0.15 : 0.25
+            ctx.timingFunction = CAMediaTimingFunction(name: peek ? .easeOut : .easeInEaseOut)
+            overlays.forEach { $0.animator().alphaValue = peek ? 0 : 1 }
+        }
+    }
+
     private func setVisible(_ show: Bool) {
         guard show != visible else { return }
         visible = show
+        let target: CGFloat = show && !peeking ? 1 : 0
         NSAnimationContext.runAnimationGroup { ctx in
             ctx.duration = show ? 0.25 : 0.2
             ctx.timingFunction = CAMediaTimingFunction(name: show ? .easeOut : .easeIn)
-            overlays.forEach { $0.animator().alphaValue = show ? 1 : 0 }
+            overlays.forEach { $0.animator().alphaValue = target }
         } completionHandler: { [weak self] in
             guard let self, !self.visible else { return }
             self.overlays.forEach { $0.orderOut(nil) }

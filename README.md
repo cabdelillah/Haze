@@ -10,6 +10,7 @@ Haze sits behind your focused window and blurs, dims or desaturates the rest of 
 
 - **Live blur** behind the focused window, on every display
 - **App-wide focus** (on by default): every window of the app you're using stays sharp, even when another app's window sits between them. Turn it off with **Keep All App Windows Sharp** in the menu to keep only the top window sharp.
+- **Peek**: hold **⌃⌥** (Control-Option) on its own and the blur fades away until you let go. Pick other keys, or turn it off, under **Peek** in the menu. Holding the keys as part of a shortcut (⌃⌥ plus another key) doesn't trigger it.
 - **Blur, Monochrome and Dim** sliders in the menu
 - **Global shortcut** to toggle the blur (default **⌥⌘B**). Change it from the menu.
 - **Excluded apps**: the blur hides while one of these apps is in front
@@ -60,6 +61,7 @@ swift Scripts/make-icon.swift   # regenerates Resources/AppIcon.icns and AppIcon
 | `WindowServer.swift` | Private window-server tweaks the backdrop engine needs |
 | `AppDelegate.swift` | Menu, settings, excluded apps, app-launch handling |
 | `HotKey.swift`, `ShortcutRecorder.swift` | Global shortcut using Carbon `RegisterEventHotKey` |
+| `Peek.swift` | Reads which keys are down 30 times a second (`CGEventSource.flagsState`/`keyState`, which need no permission) and lifts the blur while the peek keys are held alone |
 | `LoginItem.swift` | Open at Login using `SMAppService` |
 
 ## Behaviour in special cases

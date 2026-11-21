@@ -4,6 +4,7 @@ import UniformTypeIdentifiers
 final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
     private let settings = Settings.shared
     private let poller = WindowPoller()
+    private let peek = PeekDetector()
     private var overlays: OverlayManager!
     private var statusItem: NSStatusItem!
     private var observers: [NSObjectProtocol] = []
@@ -21,6 +22,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
     private var loginItem: NSMenuItem!
     private var excludedMenu: NSMenu!
     private var engineItems: [BlurEngine: NSMenuItem] = [:]
+    private var peekItems: [PeekKey: NSMenuItem] = [:]
     private var radiusSlider: SliderMenuView!
     private var monoSlider: SliderMenuView!
     private var tintSlider: SliderMenuView!
@@ -63,6 +65,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
                 self?.scheduleRecovery()
             })
         }
+
+        peek.key = settings.peekKey
+        peek.onChange = { [weak self] peeking in self?.overlays.setPeeking(peeking) }
+        peek.start()
 
         registerHotKey()
         poller.start()
@@ -143,6 +149,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
             poller.appWide = settings.appWideFocus
             poller.poll()
         }
+        if peek.key != settings.peekKey { peek.key = settings.peekKey }
         refreshFocus()
         refreshMenu()
     }
@@ -233,6 +240,22 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         }
         let engineParent = NSMenuItem(title: "Blur Engine", action: nil, keyEquivalent: "")
         engineParent.submenu = engineMenu
+
+        let peekMenu = NSMenu()
+        let peekHint = NSMenuItem(title: "Hold these keys on their own to see through the blur",
+                                  action: nil, keyEquivalent: "")
+        peekHint.isEnabled = false
+        peekMenu.addItem(peekHint)
+        peekMenu.addItem(.separator())
+        for key in PeekKey.allCases {
+            let i = item(key.title, #selector(selectPeekKey(_:)))
+            i.representedObject = key.rawValue
+            peekMenu.addItem(i)
+            peekItems[key] = i
+        }
+        let peekParent = NSMenuItem(title: "Peek", action: nil, keyEquivalent: "")
+        peekParent.submenu = peekMenu
+        menu.addItem(peekParent)
         menu.addItem(engineParent)
         menu.addItem(.separator())
 
@@ -273,6 +296,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
 
         let privateActive = overlays.activeEngineIsPrivate
         for (engine, i) in engineItems { i.state = engine == settings.engine ? .on : .off }
+        for (key, i) in peekItems { i.state = key == settings.peekKey ? .on : .off }
         engineItems[.backdrop]?.isEnabled = Self.privateEngineAvailable
         monoSlider.isEnabledControl = privateActive   // the public engine can't desaturate
         radiusSlider.value = settings.radius
@@ -330,6 +354,11 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
     @objc private func toggleEnabled() { settings.enabled.toggle() }
 
     @objc private func toggleAppWide() { settings.appWideFocus.toggle() }
+
+    @objc private func selectPeekKey(_ sender: NSMenuItem) {
+        guard let raw = sender.representedObject as? String, let key = PeekKey(rawValue: raw) else { return }
+        settings.peekKey = key
+    }
 
     @objc private func selectEngine(_ sender: NSMenuItem) {
         guard let raw = sender.representedObject as? String, let e = BlurEngine(rawValue: raw) else { return }
