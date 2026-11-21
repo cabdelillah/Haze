@@ -2,8 +2,9 @@
 .build/
 .swiftpm/
 
-# Built app bundle (recreate with ./build-app.sh)
+# Built app bundle and disk images (recreate with ./build-app.sh)
 Haze.app/
+dist/
 
 # macOS
 .DS_Store
