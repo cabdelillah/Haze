@@ -66,7 +66,7 @@ struct PeekState {
     }
 }
 
-/// Watches the keyboard state 30 times a second. Reading which keys are down needs no
+/// Watches the keyboard state 20 times a second. Reading which keys are down needs no
 /// Accessibility or Input Monitoring permission, unlike monitoring key events.
 final class PeekDetector {
     var key: PeekKey = .off {
@@ -84,7 +84,10 @@ final class PeekDetector {
                                                       .maskCommand, .maskSecondaryFn]
 
     func start() {
-        let t = Timer(timeInterval: 1.0 / 30, repeats: true) { [weak self] _ in self?.sample() }
+        // 20 checks a second is plenty against the 0.25 s hold delay; the tolerance lets macOS
+        // batch these wake-ups with others.
+        let t = Timer(timeInterval: 1.0 / 20, repeats: true) { [weak self] _ in self?.sample() }
+        t.tolerance = 0.01
         RunLoop.main.add(t, forMode: .common)
         timer = t
     }

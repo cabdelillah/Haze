@@ -8,6 +8,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
     private var overlays: OverlayManager!
     private var statusItem: NSStatusItem!
     private var observers: [NSObjectProtocol] = []
+    private var mouseMonitor: Any?
     private var toggleHotKey: HotKey?
     private let recorder = ShortcutRecorder()
     private var isRecordingShortcut = false
@@ -44,10 +45,14 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         observers = [
             // React instantly to app switches instead of waiting for the next poll.
             ws.addObserver(forName: NSWorkspace.didActivateApplicationNotification, object: nil, queue: .main) { [weak self] note in
-                self?.rememberFrontmostApp(note.userInfo?[NSWorkspace.applicationUserInfoKey] as? NSRunningApplication)
+                let app = note.userInfo?[NSWorkspace.applicationUserInfoKey] as? NSRunningApplication
+                self?.rememberFrontmostApp(app)
+                self?.poller.setFrontApp(app)
+                self?.poller.nudge()
                 self?.poller.poll()
             },
             ws.addObserver(forName: NSWorkspace.activeSpaceDidChangeNotification, object: nil, queue: .main) { [weak self] _ in
+                self?.poller.nudge()
                 self?.poller.poll()
                 self?.refreshFocus(force: true)
             },
@@ -65,6 +70,12 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
                 self?.scheduleRecovery()
             })
         }
+
+        // Clicks and drags usually mean windows are about to change, so poll quickly for a bit.
+        // Watching mouse events (unlike key events) needs no permission.
+        mouseMonitor = NSEvent.addGlobalMonitorForEvents(
+            matching: [.leftMouseDown, .rightMouseDown, .otherMouseDown, .leftMouseDragged]
+        ) { [weak self] _ in self?.poller.nudge() }
 
         peek.key = settings.peekKey
         peek.onChange = { [weak self] peeking in self?.overlays.setPeeking(peeking) }
@@ -101,7 +112,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
             }
             return
         }
-        let bundleID = NSRunningApplication(processIdentifier: window.pid)?.bundleIdentifier
+        // The focused window always belongs to the front app, whose bundle ID is already cached.
+        let bundleID = window.pid == poller.frontPID
+            ? poller.frontBundleID
+            : NSRunningApplication(processIdentifier: window.pid)?.bundleIdentifier
         // Something got between the focused window and the blur: put the blur back under it.
         let displaced = window.windowBelow.map { !overlays.owns(windowNumber: $0) } ?? true
         overlays.focus(on: settings.isExcluded(bundleID) ? nil : window, force: force || displaced)
@@ -115,6 +129,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         let work = DispatchWorkItem { [weak self] in
             guard let self else { return }
             self.overlays.rebuild()
+            self.poller.setFrontApp(NSWorkspace.shared.frontmostApplication)
+            self.poller.nudge()
             self.poller.poll()
             self.refreshFocus(force: true)
         }

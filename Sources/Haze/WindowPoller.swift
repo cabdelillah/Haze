@@ -27,6 +27,10 @@ struct StackedWindow: Equatable {
 
 /// Polls the on-screen window list (no Accessibility or Screen Recording permission needed:
 /// bounds, layer, PID and window number are readable without either).
+///
+/// Reading the window list is the main cost of running Haze, so the rate adapts:
+/// 4 times a second when nothing is happening, 10 for a couple of seconds after a click, app
+/// switch or window change, and 30 while app-wide cutouts are moving (a window being dragged).
 final class WindowPoller {
     var onChange: ((FocusedWindow?) -> Void)?
 
@@ -37,22 +41,31 @@ final class WindowPoller {
     private let ownPID = ProcessInfo.processInfo.processIdentifier
     private let minSize: CGFloat = 50
 
-    /// Normally the window list is read every 3rd tick (10 times a second). While app-wide
-    /// cutouts are moving (a window being dragged) every tick counts, so holes track smoothly.
-    private static let tickInterval: TimeInterval = 1.0 / 30
-    private static let ticksPerPoll = 3
-    private var tick = 0
-    private var fastUntil = Date.distantPast
+    /// The front app, kept up to date from activation notifications. Asking NSWorkspace and
+    /// NSRunningApplication on every poll costs a LaunchServices round trip each time.
+    private(set) var frontPID: pid_t?
+    private(set) var frontBundleID: String?
+
+    enum Pace: Equatable {
+        case idle, active, tracking
+        var interval: TimeInterval {
+            switch self {
+            case .idle: return 0.25
+            case .active: return 0.1
+            case .tracking: return 1.0 / 30
+            }
+        }
+    }
+    private(set) var pace: Pace = .active
+    private var activeUntil = Date.distantPast
+    private var trackingUntil = Date.distantPast
+    private static let activeDuration: TimeInterval = 2
 
     func start() {
         stop()
-        let t = Timer(timeInterval: Self.tickInterval, repeats: true) { [weak self] _ in
-            guard let self else { return }
-            self.tick += 1
-            if self.tick % Self.ticksPerPoll == 0 || Date() < self.fastUntil { self.poll() }
-        }
-        RunLoop.main.add(t, forMode: .common)
-        timer = t
+        if frontPID == nil { setFrontApp(NSWorkspace.shared.frontmostApplication) }
+        activeUntil = Date().addingTimeInterval(Self.activeDuration)
+        schedule(.active)
         poll()
     }
 
@@ -61,29 +74,57 @@ final class WindowPoller {
         timer = nil
     }
 
+    /// Call when the front app changes (from NSWorkspace.didActivateApplicationNotification).
+    func setFrontApp(_ app: NSRunningApplication?) {
+        frontPID = app?.processIdentifier
+        frontBundleID = app?.bundleIdentifier
+    }
+
+    /// Something probably changed (a click, an app switch): poll quickly for a while.
+    func nudge() {
+        activeUntil = Date().addingTimeInterval(Self.activeDuration)
+        if pace == .idle { schedule(.active) }
+    }
+
+    private func schedule(_ newPace: Pace) {
+        pace = newPace
+        timer?.invalidate()
+        let t = Timer(timeInterval: newPace.interval, repeats: true) { [weak self] _ in self?.tick() }
+        t.tolerance = newPace.interval * 0.2   // lets macOS batch Haze's wake-ups with others
+        RunLoop.main.add(t, forMode: .common)
+        timer = t
+    }
+
+    private func tick() {
+        poll()
+        let now = Date()
+        let wanted: Pace = now < trackingUntil ? .tracking : (now < activeUntil ? .active : .idle)
+        if wanted != pace { schedule(wanted) }
+    }
+
     /// Re-run immediately (e.g. right after an app activation notification).
     func poll() {
-        let found = Self.frontmostWindow(ownPID: ownPID, minSize: minSize, appWide: appWide)
+        let found = frontmostWindow()
         if found != current {
+            let now = Date()
+            activeUntil = now.addingTimeInterval(Self.activeDuration)
             if let found, !found.stackBelow.isEmpty, found.stackBelow != current?.stackBelow {
-                fastUntil = Date().addingTimeInterval(1)
+                trackingUntil = now.addingTimeInterval(1)
             }
             current = found
             onChange?(found)
         }
     }
 
-    static func frontmostWindow(ownPID: pid_t, minSize: CGFloat, appWide: Bool) -> FocusedWindow? {
-        guard let app = NSWorkspace.shared.frontmostApplication,
-              app.processIdentifier != ownPID else { return nil }
-
+    private func frontmostWindow() -> FocusedWindow? {
+        guard let frontPID, frontPID != ownPID else { return nil }
         let options: CGWindowListOption = [.optionOnScreenOnly, .excludeDesktopElements]
         guard let list = CGWindowListCopyWindowInfo(options, kCGNullWindowID) as? [[String: Any]] else {
             return nil
         }
-        return focusedWindow(in: list, frontPID: app.processIdentifier, ownPID: ownPID,
-                             frontIsFinder: app.bundleIdentifier == "com.apple.finder",
-                             minSize: minSize, appWide: appWide)
+        return Self.focusedWindow(in: list, frontPID: frontPID, ownPID: ownPID,
+                                  frontIsFinder: frontBundleID == "com.apple.finder",
+                                  minSize: minSize, appWide: appWide)
     }
 
     /// Picks the focused window from a front-to-back window list (the shape

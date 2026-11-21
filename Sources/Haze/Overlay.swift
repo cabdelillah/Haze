@@ -6,7 +6,7 @@ import AppKit
 final class OverlayWindow: NSWindow {
     private let container = NSView()
     private let tintView = NSView()
-    private let maskLayer = CALayer()
+    private let maskLayer = CAShapeLayer()
     private var cutoutStack: [StackedWindow] = []
     /// Corner radius for the holes. Slightly under macOS's window radius, so a hole never
     /// reveals the blurred-out desktop past a window's rounded corner.
@@ -78,53 +78,74 @@ final class OverlayWindow: NSWindow {
         defer { CATransaction.commit() }
 
         let mainHeight = NSScreen.screens.first?.frame.height ?? frame.height
-        // Rendered at 1x: a few MB per update instead of 4x that on Retina, which matters
-        // while a window is being dragged. The slightly soft hole edge isn't noticeable.
-        guard stack.contains(where: { $0.isFrontApp }),
-              let mask = Self.cutoutMask(for: stack, screenFrame: frame, mainScreenHeight: mainHeight, scale: 1)
-        else {
+        guard let path = Self.cutoutPath(for: stack, screenFrame: frame, mainScreenHeight: mainHeight) else {
             container.layer?.mask = nil
             return
         }
+        // A vector mask: updating a path is cheap, where re-uploading a full-screen bitmap on
+        // every frame of a drag cost ~40% CPU.
         maskLayer.frame = container.bounds
-        maskLayer.contents = mask
+        maskLayer.fillRule = .evenOdd
+        maskLayer.fillColor = NSColor.black.cgColor
+        maskLayer.path = path
         container.layer?.mask = maskLayer
     }
 
-    /// Paints the cutout mask for one screen. A layer mask uses alpha: opaque keeps the blur,
-    /// transparent is a hole. `screenFrame` is the screen in Cocoa coordinates; stack bounds are
-    /// window-server coordinates (top-left origin on the main display of height `mainScreenHeight`).
-    static func cutoutMask(for stack: [StackedWindow], screenFrame: CGRect, mainScreenHeight: CGFloat,
-                           scale: CGFloat) -> CGImage? {
-        let size = screenFrame.size
-        guard let ctx = CGContext(data: nil, width: Int(size.width * scale), height: Int(size.height * scale),
-                                  bitsPerComponent: 8, bytesPerRow: 0, space: CGColorSpaceCreateDeviceRGB(),
-                                  bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue)
-        else { return nil }
-        ctx.scaleBy(x: scale, y: scale)
-        ctx.setFillColor(red: 1, green: 1, blue: 1, alpha: 1)
-        ctx.fill(CGRect(origin: .zero, size: size))
+    /// A visible piece of one of the front app's windows. `whole` means nothing covers that
+    /// window, so its hole can keep the window's rounded corners.
+    struct Hole: Equatable {
+        var rect: CGRect
+        var whole: Bool
+    }
 
+    /// The parts of the front app's windows that show, in this screen's coordinates.
+    /// Painted back to front: an app window adds its rect, another app's window lying on top
+    /// removes its rect. The result is a set of non-overlapping rectangles.
+    static func holes(for stack: [StackedWindow], screenFrame: CGRect, mainScreenHeight: CGFloat) -> [Hole] {
+        let screen = CGRect(origin: .zero, size: screenFrame.size)
         func local(_ r: CGRect) -> CGRect {
             CGRect(x: r.minX - screenFrame.minX, y: mainScreenHeight - r.maxY - screenFrame.minY,
                    width: r.width, height: r.height)
         }
-        // Back to front: the app's windows clear the blur, other apps' windows lying on top of
-        // them put it back.
+        var holes: [Hole] = []
         for entry in stack.reversed() {
             let r = local(entry.bounds)
-            guard r.intersects(CGRect(origin: .zero, size: size)) else { continue }
-            if entry.isFrontApp {
-                ctx.setBlendMode(.clear)
-                ctx.addPath(CGPath(roundedRect: r, cornerWidth: cutoutCornerRadius,
-                                   cornerHeight: cutoutCornerRadius, transform: nil))
-                ctx.fillPath()
-                ctx.setBlendMode(.normal)
+            guard r.intersects(screen) else { continue }
+            // Anything newer (in front) wins over what's behind it.
+            holes = holes.flatMap { subtract(r, from: $0) }
+            if entry.isFrontApp { holes.append(Hole(rect: r, whole: true)) }
+        }
+        return holes
+    }
+
+    /// The mask path for one screen: the whole screen plus each hole. With the even-odd rule
+    /// the holes are left unfilled, so the blur doesn't show there. Nil when there are no holes.
+    static func cutoutPath(for stack: [StackedWindow], screenFrame: CGRect, mainScreenHeight: CGFloat) -> CGPath? {
+        let holes = holes(for: stack, screenFrame: screenFrame, mainScreenHeight: mainScreenHeight)
+        guard !holes.isEmpty else { return nil }
+        let path = CGMutablePath()
+        path.addRect(CGRect(origin: .zero, size: screenFrame.size))
+        for hole in holes {
+            if hole.whole {
+                path.addRoundedRect(in: hole.rect, cornerWidth: cutoutCornerRadius, cornerHeight: cutoutCornerRadius)
             } else {
-                ctx.fill(r)
+                path.addRect(hole.rect)
             }
         }
-        return ctx.makeImage()
+        return path
+    }
+
+    /// `hole` minus `cut`, as up to four rectangles (strips above, below, left and right).
+    private static func subtract(_ cut: CGRect, from hole: Hole) -> [Hole] {
+        let a = hole.rect
+        let i = a.intersection(cut)
+        guard !i.isNull, i.width > 0, i.height > 0 else { return [hole] }
+        var out: [CGRect] = []
+        if i.minY > a.minY { out.append(CGRect(x: a.minX, y: a.minY, width: a.width, height: i.minY - a.minY)) }
+        if a.maxY > i.maxY { out.append(CGRect(x: a.minX, y: i.maxY, width: a.width, height: a.maxY - i.maxY)) }
+        if i.minX > a.minX { out.append(CGRect(x: a.minX, y: i.minY, width: i.minX - a.minX, height: i.height)) }
+        if a.maxX > i.maxX { out.append(CGRect(x: i.maxX, y: i.minY, width: a.maxX - i.maxX, height: i.height)) }
+        return out.map { Hole(rect: $0, whole: false) }
     }
 
     /// KVC on private NSWindow properties, skipped if the property doesn't exist

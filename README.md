@@ -55,13 +55,13 @@ swift Scripts/make-icon.swift   # regenerates Resources/AppIcon.icns and AppIcon
 
 | File | What it does |
 |---|---|
-| `WindowPoller.swift` | Reads the on-screen window list every 0.1 s and finds the frontmost app's top window |
+| `WindowPoller.swift` | Reads the on-screen window list (4×/s when idle, 10×/s after clicks and app switches, 30×/s while app-wide cutouts move) and finds the front app's top window |
 | `Overlay.swift` | One borderless, click-through window per display, ordered directly **below** the focused window, which simply sits on top of the blur. For app-wide focus, a layer mask cuts holes where the app's other windows show, painted back to front so other apps' windows lying on top of them stay blurred. |
 | `BlurViews.swift` | The two blur engines: `CABackdropLayer` with Gaussian-blur and saturation filters, or `NSVisualEffectView` |
 | `WindowServer.swift` | Private window-server tweaks the backdrop engine needs |
 | `AppDelegate.swift` | Menu, settings, excluded apps, app-launch handling |
 | `HotKey.swift`, `ShortcutRecorder.swift` | Global shortcut using Carbon `RegisterEventHotKey` |
-| `Peek.swift` | Reads which keys are down 30 times a second (`CGEventSource.flagsState`/`keyState`, which need no permission) and lifts the blur while the peek keys are held alone |
+| `Peek.swift` | Reads which keys are down 20 times a second (`CGEventSource.flagsState`/`keyState`, which need no permission) and lifts the blur while the peek keys are held alone |
 | `LoginItem.swift` | Open at Login using `SMAppService` |
 
 ## Behaviour in special cases
@@ -71,6 +71,18 @@ swift Scripts/make-icon.swift   # regenerates Resources/AppIcon.icns and AppIcon
 - **Full-screen apps:** a full-screen app gets its own Space with no blur, and the blur comes back when you leave it.
 - **Mission Control:** Haze stays out of it, so the window thumbnails aren't blurred.
 - **Sleep, lock and display changes:** the overlays are rebuilt once things settle.
+
+## Performance
+
+Measured on an Apple silicon MacBook (CPU use of the Haze process):
+
+| Situation | CPU |
+|---|---|
+| Idle | ~0.15% (window list read 4×/s) |
+| While you click around and switch apps | ~0.4% (10×/s for 2 s after each click or switch) |
+| Dragging a window with app-wide focus holes | ~2% (30×/s, holes drawn as a vector mask) |
+
+Each read of the window list costs about 0.36 ms; that's what the polling rates trade against.
 
 ## Caveats
 
