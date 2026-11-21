@@ -9,6 +9,7 @@ Haze sits behind your focused window and blurs, dims or desaturates the rest of 
 ## Features
 
 - **Live blur** behind the focused window, on every display
+- **App-wide focus** (on by default): every window of the app you're using stays sharp, even when another app's window sits between them. Turn it off with **Keep All App Windows Sharp** in the menu to keep only the top window sharp.
 - **Blur, Monochrome and Dim** sliders in the menu
 - **Global shortcut** to toggle the blur (default **⌥⌘B**). Change it from the menu.
 - **Excluded apps**: the blur hides while one of these apps is in front
@@ -54,7 +55,7 @@ swift Scripts/make-icon.swift   # regenerates Resources/AppIcon.icns and AppIcon
 | File | What it does |
 |---|---|
 | `WindowPoller.swift` | Reads the on-screen window list every 0.1 s and finds the frontmost app's top window |
-| `Overlay.swift` | One borderless, click-through window per display, ordered directly **below** the focused window. There's no cutout: the focused window simply sits on top of the blur. |
+| `Overlay.swift` | One borderless, click-through window per display, ordered directly **below** the focused window, which simply sits on top of the blur. For app-wide focus, a layer mask cuts holes where the app's other windows show, painted back to front so other apps' windows lying on top of them stay blurred. |
 | `BlurViews.swift` | The two blur engines: `CABackdropLayer` with Gaussian-blur and saturation filters, or `NSVisualEffectView` |
 | `WindowServer.swift` | Private window-server tweaks the backdrop engine needs |
 | `AppDelegate.swift` | Menu, settings, excluded apps, app-launch handling |

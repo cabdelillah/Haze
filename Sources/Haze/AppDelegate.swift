@@ -16,6 +16,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
     private var lastOtherApp: NSRunningApplication?
 
     private var enabledItem: NSMenuItem!
+    private var appWideItem: NSMenuItem!
     private var shortcutItem: NSMenuItem!
     private var loginItem: NSMenuItem!
     private var excludedMenu: NSMenu!
@@ -32,6 +33,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         rememberFrontmostApp(NSWorkspace.shared.frontmostApplication)
         buildStatusItem()
 
+        poller.appWide = settings.appWideFocus
         poller.onChange = { [weak self] _ in self?.refreshFocus() }
         settings.onChange = { [weak self] in self?.settingsChanged() }
 
@@ -137,6 +139,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
 
     private func settingsChanged() {
         overlays.applyStyle(animated: false)   // sliders fire continuously; animating each tick lags
+        if poller.appWide != settings.appWideFocus {
+            poller.appWide = settings.appWideFocus
+            poller.poll()
+        }
         refreshFocus()
         refreshMenu()
     }
@@ -192,6 +198,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
 
         enabledItem = item("Blur Background", #selector(toggleEnabled))
         menu.addItem(enabledItem)
+        appWideItem = item("Keep All App Windows Sharp", #selector(toggleAppWide))
+        appWideItem.toolTip = "On: every window of the app you're using stays sharp. Off: only its top window."
+        menu.addItem(appWideItem)
         menu.addItem(.separator())
 
         radiusSlider = SliderMenuView(title: "Blur", min: 0, max: 100, value: settings.radius) { [weak self] v in
@@ -241,6 +250,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
     private func refreshMenu() {
         let shortcut = settings.shortcut
         enabledItem.state = settings.enabled ? .on : .off
+        appWideItem.state = settings.appWideFocus ? .on : .off
         // Show the shortcut next to the toggle when it's a plain character.
         if let s = shortcut, toggleHotKey != nil, s.key.count == 1 {
             enabledItem.keyEquivalent = s.key.lowercased()
@@ -318,6 +328,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
     // MARK: Actions
 
     @objc private func toggleEnabled() { settings.enabled.toggle() }
+
+    @objc private func toggleAppWide() { settings.appWideFocus.toggle() }
 
     @objc private func selectEngine(_ sender: NSMenuItem) {
         guard let raw = sender.representedObject as? String, let e = BlurEngine(rawValue: raw) else { return }

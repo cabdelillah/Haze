@@ -66,4 +66,36 @@ final class WindowPollerTests: XCTestCase {
     func testNoWindowForFrontApp() {
         XCTAssertNil(pick([window(20, pid: chrome)], front: textEdit))
     }
+
+    // MARK: App-wide focus
+
+    private func pickAppWide(_ list: [[String: Any]], front: pid_t) -> FocusedWindow? {
+        WindowPoller.focusedWindow(in: list, frontPID: front, ownPID: haze,
+                                   frontIsFinder: false, minSize: 50, appWide: true)
+    }
+
+    func testAppWideListsWindowsDownToAppsLowestWindow() {
+        // TextEdit A, Haze, Calculator, TextEdit B, Chrome: Chrome is below the app's lowest
+        // window, so it's irrelevant; Haze's overlay is skipped.
+        let list = [window(10, pid: textEdit), window(99, pid: haze), window(40, pid: chrome),
+                    window(11, pid: textEdit), window(41, pid: chrome)]
+        let stack = pickAppWide(list, front: textEdit)?.stackBelow
+        XCTAssertEqual(stack?.map(\.windowNumber), [40, 11])
+        XCTAssertEqual(stack?.map(\.isFrontApp), [false, true])
+    }
+
+    func testAppWideStackEmptyWhenAppHasOneWindow() {
+        let list = [window(10, pid: textEdit), window(99, pid: haze), window(40, pid: chrome)]
+        XCTAssertEqual(pickAppWide(list, front: textEdit)?.stackBelow, [])
+    }
+
+    func testAppWideSkipsTinyAppWindows() {
+        let list = [window(10, pid: textEdit), window(40, pid: chrome), window(12, pid: textEdit, size: 10)]
+        XCTAssertEqual(pickAppWide(list, front: textEdit)?.stackBelow, [])
+    }
+
+    func testStackNotReportedWhenAppWideOff() {
+        let list = [window(10, pid: textEdit), window(40, pid: chrome), window(11, pid: textEdit)]
+        XCTAssertEqual(pick(list, front: textEdit)?.stackBelow, [])
+    }
 }

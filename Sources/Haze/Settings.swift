@@ -26,7 +26,14 @@ final class Settings {
             "monochrome": 0.0,
             "tintOpacity": 0.15,
             "engine": BlurEngine.backdrop.rawValue,
+            "appWideFocus": true,
         ])
+    }
+
+    /// Keep every window of the front app sharp, not just its top window.
+    var appWideFocus: Bool {
+        get { d.bool(forKey: "appWideFocus") }
+        set { d.set(newValue, forKey: "appWideFocus"); onChange?() }
     }
 
     var enabled: Bool {

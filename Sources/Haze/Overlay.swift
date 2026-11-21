@@ -1,10 +1,16 @@
 import AppKit
 
-/// One full-screen, click-through window per display. It never draws a cutout: it is ordered
-/// directly *below* the focused window, so that window simply sits on top of the blur.
+/// One full-screen, click-through window per display. It is ordered directly *below* the
+/// focused window, so that window simply sits on top of the blur. With app-wide focus, holes are
+/// cut where the app's other windows show through (see `setCutouts`).
 final class OverlayWindow: NSWindow {
     private let container = NSView()
     private let tintView = NSView()
+    private let maskLayer = CALayer()
+    private var cutoutStack: [StackedWindow] = []
+    /// Corner radius for the holes. Slightly under macOS's window radius, so a hole never
+    /// reveals the blurred-out desktop past a window's rounded corner.
+    private static let cutoutCornerRadius: CGFloat = 10
     private(set) var blurView: BlurSurface
     let screenID: CGDirectDisplayID
 
@@ -58,8 +64,67 @@ final class OverlayWindow: NSWindow {
     /// window-server tweaks Monocle uses after every re-order.
     func place(below windowNumber: Int) {
         order(.below, relativeTo: windowNumber)
-        setPrivateFlag("shouldAutoFlattenLayerTree", false)
         WindowServer.setTag(bit: 48, on: self.windowNumber)
+    }
+
+    /// Keep the front app's other windows sharp by masking holes into the blur where they show.
+    /// `stack` runs front to back; painting it back to front clears the app's windows and puts
+    /// the blur back over any other app's window lying on top of them.
+    func setCutouts(_ stack: [StackedWindow]) {
+        guard stack != cutoutStack else { return }
+        cutoutStack = stack
+        CATransaction.begin()
+        CATransaction.setDisableActions(true)
+        defer { CATransaction.commit() }
+
+        let mainHeight = NSScreen.screens.first?.frame.height ?? frame.height
+        // Rendered at 1x: a few MB per update instead of 4x that on Retina, which matters
+        // while a window is being dragged. The slightly soft hole edge isn't noticeable.
+        guard stack.contains(where: { $0.isFrontApp }),
+              let mask = Self.cutoutMask(for: stack, screenFrame: frame, mainScreenHeight: mainHeight, scale: 1)
+        else {
+            container.layer?.mask = nil
+            return
+        }
+        maskLayer.frame = container.bounds
+        maskLayer.contents = mask
+        container.layer?.mask = maskLayer
+    }
+
+    /// Paints the cutout mask for one screen. A layer mask uses alpha: opaque keeps the blur,
+    /// transparent is a hole. `screenFrame` is the screen in Cocoa coordinates; stack bounds are
+    /// window-server coordinates (top-left origin on the main display of height `mainScreenHeight`).
+    static func cutoutMask(for stack: [StackedWindow], screenFrame: CGRect, mainScreenHeight: CGFloat,
+                           scale: CGFloat) -> CGImage? {
+        let size = screenFrame.size
+        guard let ctx = CGContext(data: nil, width: Int(size.width * scale), height: Int(size.height * scale),
+                                  bitsPerComponent: 8, bytesPerRow: 0, space: CGColorSpaceCreateDeviceRGB(),
+                                  bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue)
+        else { return nil }
+        ctx.scaleBy(x: scale, y: scale)
+        ctx.setFillColor(red: 1, green: 1, blue: 1, alpha: 1)
+        ctx.fill(CGRect(origin: .zero, size: size))
+
+        func local(_ r: CGRect) -> CGRect {
+            CGRect(x: r.minX - screenFrame.minX, y: mainScreenHeight - r.maxY - screenFrame.minY,
+                   width: r.width, height: r.height)
+        }
+        // Back to front: the app's windows clear the blur, other apps' windows lying on top of
+        // them put it back.
+        for entry in stack.reversed() {
+            let r = local(entry.bounds)
+            guard r.intersects(CGRect(origin: .zero, size: size)) else { continue }
+            if entry.isFrontApp {
+                ctx.setBlendMode(.clear)
+                ctx.addPath(CGPath(roundedRect: r, cornerWidth: cutoutCornerRadius,
+                                   cornerHeight: cutoutCornerRadius, transform: nil))
+                ctx.fillPath()
+                ctx.setBlendMode(.normal)
+            } else {
+                ctx.fill(r)
+            }
+        }
+        return ctx.makeImage()
     }
 
     /// KVC on private NSWindow properties, skipped if the property doesn't exist
@@ -139,6 +204,7 @@ final class OverlayManager {
             }
             orderedBelow = window.windowNumber
         }
+        overlays.forEach { $0.setCutouts(window.stackBelow) }
         setVisible(true)
     }
 
