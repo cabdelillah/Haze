@@ -8,8 +8,8 @@
 set -euo pipefail
 cd "$(dirname "$0")"
 
-VERSION="0.3.0"
-BUILD_NUMBER="3"
+VERSION="0.4.0"
+BUILD_NUMBER="4"
 
 swift build -c release --arch arm64 --arch x86_64
 BIN="$(swift build -c release --arch arm64 --arch x86_64 --show-bin-path)/Haze"
