@@ -52,6 +52,15 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
                 self?.refreshFocus(force: true)
             },
         ]
+        // After sleep, display sleep or a lock/user switch, displays can come back rearranged
+        // or with stale window-server state. Rebuild the overlays once things settle.
+        for name in [NSWorkspace.didWakeNotification,
+                     NSWorkspace.screensDidWakeNotification,
+                     NSWorkspace.sessionDidBecomeActiveNotification] {
+            observers.append(ws.addObserver(forName: name, object: nil, queue: .main) { [weak self] _ in
+                self?.scheduleRecovery()
+            })
+        }
 
         registerHotKey()
         poller.start()
@@ -90,10 +99,27 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         overlays.focus(on: settings.isExcluded(bundleID) ? nil : window, force: force || displaced)
     }
 
+    private var recoveryWork: DispatchWorkItem?
+
+    /// Rebuild the overlays a moment after wake/unlock (several notifications can arrive at once).
+    private func scheduleRecovery() {
+        recoveryWork?.cancel()
+        let work = DispatchWorkItem { [weak self] in
+            guard let self else { return }
+            self.overlays.rebuild()
+            self.poller.poll()
+            self.refreshFocus(force: true)
+        }
+        recoveryWork = work
+        DispatchQueue.main.asyncAfter(deadline: .now() + 1.0, execute: work)
+    }
+
     /// True while the front app has just been activated (or is still launching) and may not
     /// have opened its window yet.
     private func shouldWaitForWindow() -> Bool {
         guard settings.enabled else { return false }
+        // Finder with no usable window means the desktop was clicked: drop the blur right away.
+        if NSWorkspace.shared.frontmostApplication?.bundleIdentifier == "com.apple.finder" { return false }
         let elapsed = Date().timeIntervalSince(lastActivation)
         if elapsed < Self.launchGrace { return true }
         if elapsed < Self.maxLaunchWait,

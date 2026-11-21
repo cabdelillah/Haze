@@ -47,28 +47,44 @@ final class WindowPoller {
     static func frontmostWindow(ownPID: pid_t, minSize: CGFloat) -> FocusedWindow? {
         guard let app = NSWorkspace.shared.frontmostApplication,
               app.processIdentifier != ownPID else { return nil }
-        let frontPID = app.processIdentifier
 
         let options: CGWindowListOption = [.optionOnScreenOnly, .excludeDesktopElements]
         guard let list = CGWindowListCopyWindowInfo(options, kCGNullWindowID) as? [[String: Any]] else {
             return nil
         }
+        return focusedWindow(in: list, frontPID: app.processIdentifier, ownPID: ownPID,
+                             frontIsFinder: app.bundleIdentifier == "com.apple.finder", minSize: minSize)
+    }
 
+    /// Picks the focused window from a front-to-back window list (the shape
+    /// CGWindowListCopyWindowInfo returns). Pure, so it can be tested with made-up lists.
+    static func focusedWindow(in list: [[String: Any]], frontPID: pid_t, ownPID: pid_t,
+                              frontIsFinder: Bool, minSize: CGFloat) -> FocusedWindow? {
         func isVisibleNormalWindow(_ info: [String: Any]) -> Bool {
             guard let layer = info[kCGWindowLayer as String] as? Int, layer == 0 else { return false }
             if let alpha = info[kCGWindowAlpha as String] as? Double, alpha <= 0.01 { return false }
             return true
         }
 
+        // Clicking the desktop makes Finder the front app without raising its windows. Its top
+        // window can then sit under other apps' windows; treat that as "nothing focused" instead
+        // of stacking the blur under a buried window.
+        var otherAppWindowAbove = false
+
         // The list is ordered front to back, so the first match is the focused window.
         for (index, info) in list.enumerated() {
             guard isVisibleNormalWindow(info),
-                  let pid = info[kCGWindowOwnerPID as String] as? pid_t, pid == frontPID,
-                  let number = info[kCGWindowNumber as String] as? Int,
+                  let pid = info[kCGWindowOwnerPID as String] as? pid_t else { continue }
+            if pid != frontPID {
+                if pid != ownPID { otherAppWindowAbove = true }
+                continue
+            }
+            guard let number = info[kCGWindowNumber as String] as? Int,
                   let boundsDict = info[kCGWindowBounds as String] as? NSDictionary,
                   let bounds = CGRect(dictionaryRepresentation: boundsDict),
                   bounds.width >= minSize, bounds.height >= minSize
             else { continue }
+            if frontIsFinder && otherAppWindowAbove { return nil }
             let below = list[(index + 1)...].first(where: isVisibleNormalWindow)
             return FocusedWindow(windowNumber: number, pid: pid, bounds: bounds,
                                  windowBelow: below?[kCGWindowNumber as String] as? Int)

@@ -8,6 +8,11 @@ let package = Package(
         .executableTarget(
             name: "Haze",
             path: "Sources/Haze"
-        )
+        ),
+        .testTarget(
+            name: "HazeTests",
+            dependencies: ["Haze"],
+            path: "Tests/HazeTests"
+        ),
     ]
 )

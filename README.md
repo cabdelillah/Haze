@@ -1,3 +1,5 @@
+<p align="center"><img src="Resources/AppIcon.png" width="160" alt="Haze icon"></p>
+
 # Haze
 
 A macOS menu-bar app that blurs everything except the window you're working in.
@@ -42,6 +44,11 @@ Requires macOS 14 or later and Xcode (Swift 5.10 or later).
 
 The version number is set at the top of `build-app.sh`.
 
+```bash
+swift test                      # unit tests
+swift Scripts/make-icon.swift   # regenerates Resources/AppIcon.icns and AppIcon.png
+```
+
 ## How it works
 
 | File | What it does |
@@ -54,8 +61,16 @@ The version number is set at the top of `build-app.sh`.
 | `HotKey.swift`, `ShortcutRecorder.swift` | Global shortcut using Carbon `RegisterEventHotKey` |
 | `LoginItem.swift` | Open at Login using `SMAppService` |
 
+## Behaviour in special cases
+
+- **Launching an app:** the blur stays put while the app opens its first window, then moves under it.
+- **Clicking the desktop:** nothing is focused, so the blur hides until you pick a window.
+- **Full-screen apps:** a full-screen app gets its own Space with no blur, and the blur comes back when you leave it.
+- **Mission Control:** Haze stays out of it, so the window thumbnails aren't blurred.
+- **Sleep, lock and display changes:** the overlays are rebuilt once things settle.
+
 ## Caveats
 
 - The default blur engine relies on undocumented macOS APIs. A future macOS release could break it; if that happens, switch to **Blur Engine → Visual Effect** in the menu.
 - Because of those private APIs, Haze can't be distributed through the Mac App Store.
-- Full-screen apps and multi-display setups haven't been tested much yet.
+- Multi-display setups haven't been tested yet. With several displays, the screens without the focused window are blurred completely.
